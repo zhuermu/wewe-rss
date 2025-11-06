@@ -78,24 +78,21 @@ export class FeedsService {
     });
     this.logger.debug('feeds length:' + feeds.length);
 
-    const updateDelayTime =
-      this.configService.get<ConfigurationType['feed']>(
-        'feed',
-      )!.updateDelayTime;
+    const minDelay = 45; // 最小延迟45秒
+    const maxDelay = 60; // 最大延迟60秒
 
     for (const feed of feeds) {
       this.logger.debug('feed', feed.id);
       try {
-        await this.trpcService.refreshMpArticlesAndUpdateFeed(feed.id);
-
-        await new Promise((resolve) =>
-          setTimeout(resolve, updateDelayTime * 1e3),
-        );
+        // 定时任务启用24小时过滤
+        await this.trpcService.refreshMpArticlesAndUpdateFeed(feed.id, 1, true);
       } catch (err) {
         this.logger.error('handleUpdateFeedsCron error', err);
       } finally {
-        // wait 30s for next feed
-        await new Promise((resolve) => setTimeout(resolve, 30 * 1e3));
+        // 随机延迟45-60秒，避免被检测为机器人
+        const randomDelay = Math.floor(Math.random() * (maxDelay - minDelay + 1) + minDelay);
+        this.logger.debug(`Waiting ${randomDelay}s before next feed`);
+        await new Promise((resolve) => setTimeout(resolve, randomDelay * 1e3));
       }
     }
   }

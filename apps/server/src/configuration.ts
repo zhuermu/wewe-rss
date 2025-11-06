@@ -15,7 +15,7 @@ const configuration = () => {
 
   const databaseType = process.env.DATABASE_TYPE || 'mysql';
 
-  const updateDelayTime = parseInt(`${process.env.UPDATE_DELAY_TIME} || 60`);
+  const updateDelayTime = parseInt(process.env.UPDATE_DELAY_TIME || '60');
 
   const enableCleanHtml = process.env.ENABLE_CLEAN_HTML === 'true';
   return {
