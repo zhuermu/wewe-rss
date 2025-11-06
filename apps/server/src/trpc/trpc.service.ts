@@ -46,15 +46,21 @@ export class TrpcService {
         'feed',
       )!.updateDelayTime;
 
-    this.request = Axios.create({ baseURL: url, timeout: 15 * 1e3 });
+    this.request = Axios.create({ baseURL: url, timeout: 30 * 1e3 });
 
     this.request.interceptors.response.use(
       (response) => {
         return response;
       },
       async (error) => {
-        this.logger.log('error: ', error);
         const errMsg = error.response?.data?.message || '';
+        const isTimeout = error.code === 'ECONNABORTED' || error.message?.includes('timeout');
+
+        if (isTimeout) {
+          this.logger.warn(`API请求超时 (30秒): ${error.config?.url}`);
+        } else {
+          this.logger.log('error: ', error.message);
+        }
 
         const id = (error.config.headers as any).xid;
         if (errMsg.includes('WeReadError401')) {
@@ -81,9 +87,9 @@ export class TrpcService {
         } else if (errMsg.includes('WeReadError400')) {
           this.logger.error(`账号（${id}）处理请求参数出错`);
           this.logger.error('WeReadError400: ', errMsg);
-          // 10s 后重试
-          await new Promise((resolve) => setTimeout(resolve, 10 * 1e3));
-        } else {
+          // 20s 后重试
+          await new Promise((resolve) => setTimeout(resolve, 20 * 1e3));
+        } else if (!isTimeout) {
           this.logger.error("Can't handle this error: ", errMsg);
         }
 
@@ -132,55 +138,76 @@ export class TrpcService {
     return account[Math.floor(Math.random() * account.length)];
   }
 
-  async getMpArticles(mpId: string, page = 1, retryCount = 3) {
+  async getMpArticles(mpId: string, page = 1, count = 10) {
     const account = await this.getAvailableAccount();
 
-    try {
-      const res = await this.request
-        .get<
-          {
-            id: string;
-            title: string;
-            picUrl: string;
-            publishTime: number;
-          }[]
-        >(`/api/v2/platform/mps/${mpId}/articles`, {
-          headers: {
-            xid: account.id,
-            Authorization: `Bearer ${account.token}`,
-          },
-          params: {
-            page,
-          },
-        })
-        .then((res) => res.data)
-        .then((res) => {
-          this.logger.log(
-            `getMpArticles(${mpId}) page: ${page} articles: ${res.length}`,
-          );
-          return res;
-        });
-      return res;
-    } catch (err) {
-      this.logger.error(`retry(${4 - retryCount}) getMpArticles  error: `, err);
-      if (retryCount > 0) {
-        return this.getMpArticles(mpId, page, retryCount - 1);
-      } else {
-        throw err;
-      }
-    }
+    // 将page转换为offset: offset = (page - 1) * count
+    const offset = (page - 1) * count;
+
+    const res = await this.request
+      .get<
+        {
+          id: string;
+          title: string;
+          picUrl: string;
+          publishTime: number;
+        }[]
+      >(`/api/v2/platform/mps/${mpId}/articles`, {
+        headers: {
+          xid: account.id,
+          Authorization: `Bearer ${account.token}`,
+        },
+        params: {
+          offset,
+          // 注意：不要传count参数，WeRead API不支持count参数，传了会导致返回0条记录
+        },
+      })
+      .then((res) => res.data)
+      .then((res) => {
+        this.logger.log(
+          `getMpArticles(${mpId}) page: ${page}, offset: ${offset}, count: ${count}, API returned: ${res.length} articles`,
+        );
+        // WeRead API不支持分页，总是返回所有文章，所以必须在客户端限制返回数量
+        // 使用offset和count进行客户端分页
+        return res.slice(offset, offset + count);
+      });
+    return res;
   }
 
-  async refreshMpArticlesAndUpdateFeed(mpId: string, page = 1) {
-    const articles = await this.getMpArticles(mpId, page);
+  async refreshMpArticlesAndUpdateFeed(mpId: string, page = 1, enableDayFilter = true, count = 10) {
+    const articles = await this.getMpArticles(mpId, page, count);
 
-    if (articles.length > 0) {
+    let recentArticles = articles;
+
+    // 只在定时任务中启用24小时过滤（手动更新时不过滤）
+    if (enableDayFilter) {
+      // 获取当前北京时间的时间戳
+      const nowBeijing = dayjs.tz(new Date(), 'Asia/Shanghai');
+      const oneDayAgoBeijing = nowBeijing.subtract(24, 'hour');
+      const oneDayAgoTimestamp = Math.floor(oneDayAgoBeijing.valueOf() / 1e3);
+
+      this.logger.log(
+        `refreshMpArticlesAndUpdateFeed(${mpId}): current Beijing time: ${nowBeijing.format('YYYY-MM-DD HH:mm:ss')}, 24h ago: ${oneDayAgoBeijing.format('YYYY-MM-DD HH:mm:ss')}`,
+      );
+
+      recentArticles = articles.filter(article => article.publishTime >= oneDayAgoTimestamp);
+
+      this.logger.log(
+        `refreshMpArticlesAndUpdateFeed(${mpId}): total ${articles.length} articles, recent 24h: ${recentArticles.length} articles`,
+      );
+    } else {
+      this.logger.log(
+        `refreshMpArticlesAndUpdateFeed(${mpId}): total ${articles.length} articles (no filter)`,
+      );
+    }
+
+    if (recentArticles.length > 0) {
       let results;
       const { type } =
         this.configService.get<ConfigurationType['database']>('database')!;
       if (type === 'sqlite') {
         // sqlite3 不支持 createMany
-        const inserts = articles.map(({ id, picUrl, publishTime, title }) =>
+        const inserts = recentArticles.map(({ id, picUrl, publishTime, title }) =>
           this.prismaService.article.upsert({
             create: { id, mpId, picUrl, publishTime, title },
             update: {
@@ -193,7 +220,7 @@ export class TrpcService {
         results = await this.prismaService.$transaction(inserts);
       } else {
         results = await (this.prismaService.article as any).createMany({
-          data: articles.map(({ id, picUrl, publishTime, title }) => ({
+          data: recentArticles.map(({ id, picUrl, publishTime, title }) => ({
             id,
             mpId,
             picUrl,
@@ -209,8 +236,8 @@ export class TrpcService {
       );
     }
 
-    // 如果文章数量小于 defaultCount，则认为没有更多历史文章
-    const hasHistory = articles.length < defaultCount ? 0 : 1;
+    // 由于只抓取最近24小时的文章，不需要获取历史文章
+    const hasHistory = 0;
 
     await this.prismaService.feed.update({
       where: { id: mpId },
@@ -272,9 +299,12 @@ export class TrpcService {
           );
           break;
         }
+        // 获取历史文章时不启用24小时过滤
         const { hasHistory } = await this.refreshMpArticlesAndUpdateFeed(
           mpId,
           this.inProgressHistoryMp.page,
+          false,
+          defaultCount,
         );
         if (hasHistory < 1) {
           this.logger.log(
@@ -322,6 +352,7 @@ export class TrpcService {
     url = url.trim();
     const account = await this.getAvailableAccount();
 
+    this.logger.log(`getMpInfo: fetching info for URL`);
     return this.request
       .post<
         {

@@ -433,6 +433,11 @@ export class TrpcRouter {
           const authCode =
             this.configService.get<ConfigurationType['auth']>('auth')!.code;
 
+          // 添加调试日志
+          this.logger.log(`Expected authCode: ${authCode}`);
+          this.logger.log(`Received Authorization header: ${req.headers.authorization}`);
+          this.logger.log(`All headers: ${JSON.stringify(req.headers)}`);
+
           if (authCode && req.headers.authorization !== authCode) {
             return {
               errorMsg: 'authCode不正确！',

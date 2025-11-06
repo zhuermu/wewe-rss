@@ -18,7 +18,7 @@ import {
 } from '@nextui-org/react';
 import { PlusIcon } from '@web/components/PlusIcon';
 import { trpc } from '@web/utils/trpc';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import dayjs from 'dayjs';
@@ -70,6 +70,20 @@ const Feeds = () => {
   const [wxsLink, setWxsLink] = useState('');
 
   const [currentMpId, setCurrentMpId] = useState(id || '');
+
+  // 处理路由导航
+  useEffect(() => {
+    if (currentMpId) {
+      navigate(`/feeds/${currentMpId}`);
+    } else {
+      navigate('/feeds');
+    }
+  }, [currentMpId, navigate]);
+
+  // 同步 URL 参数到状态
+  useEffect(() => {
+    setCurrentMpId(id || '');
+  }, [id]);
 
   const handleConfirm = async () => {
     console.log('wxsLink', wxsLink);
@@ -169,7 +183,6 @@ const Feeds = () => {
               <ListboxSection showDivider>
                 <ListboxItem
                   key={''}
-                  href={`/feeds`}
                   className={isActive('') ? 'bg-primary-50 text-primary' : ''}
                   startContent={<Avatar name="ALL"></Avatar>}
                 >
@@ -181,7 +194,6 @@ const Feeds = () => {
                 {feedData?.items.map((item) => {
                   return (
                     <ListboxItem
-                      href={`/feeds/${item.id}`}
                       className={
                         isActive(item.id) ? 'bg-primary-50 text-primary' : ''
                       }
