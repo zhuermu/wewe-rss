@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ConfigurationType } from '@server/configuration';
 import { defaultCount, statusMap } from '@server/constants';
 import { PrismaService } from '@server/prisma/prisma.service';
+import { EmailService } from '@server/email/email.service';
 import { TRPCError, initTRPC } from '@trpc/server';
 import Axios, { AxiosInstance } from 'axios';
 import dayjs from 'dayjs';
@@ -38,6 +39,7 @@ export class TrpcService {
   constructor(
     private readonly prismaService: PrismaService,
     private readonly configService: ConfigService,
+    private readonly emailService: EmailService,
   ) {
     const { url } =
       this.configService.get<ConfigurationType['platform']>('platform')!;
@@ -65,11 +67,29 @@ export class TrpcService {
         const id = (error.config.headers as any).xid;
         if (errMsg.includes('WeReadError401')) {
           // 账号失效
-          await this.prismaService.account.update({
+          const account = await this.prismaService.account.update({
             where: { id },
             data: { status: statusMap.INVALID },
           });
           this.logger.error(`账号（${id}）登录失效，已禁用`);
+
+          // 发送账号失效通知邮件
+          try {
+            // 尝试生成新的登录二维码
+            const loginData = await this.createLoginUrl();
+            const qrCodeUrl = loginData?.scanUrl;
+
+            // 发送邮件通知
+            await this.emailService.sendAccountExpiredNotification(
+              account.id,
+              account.name,
+              qrCodeUrl,
+            );
+          } catch (emailError) {
+            this.logger.error(
+              `发送账号失效通知邮件失败: ${emailError.message}`,
+            );
+          }
         } else if (errMsg.includes('WeReadError429')) {
           //TODO 处理请求频繁
           this.logger.error(`账号（${id}）请求频繁，打入小黑屋`);

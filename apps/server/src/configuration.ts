@@ -18,6 +18,14 @@ const configuration = () => {
   const updateDelayTime = parseInt(process.env.UPDATE_DELAY_TIME || '60');
 
   const enableCleanHtml = process.env.ENABLE_CLEAN_HTML === 'true';
+
+  const smtpHost = process.env.SMTP_HOST || '';
+  const smtpPort = parseInt(process.env.SMTP_PORT || '587');
+  const smtpUser = process.env.SMTP_USER || '';
+  const smtpPassword = process.env.SMTP_PASSWORD || '';
+  const smtpFrom = process.env.SMTP_FROM || '';
+  const notificationEmail = process.env.NOTIFICATION_EMAIL || '';
+
   return {
     server: { isProd, port, host },
     throttler: { maxRequestPerMinute },
@@ -31,6 +39,16 @@ const configuration = () => {
     },
     database: {
       type: databaseType,
+    },
+    email: {
+      smtp: {
+        host: smtpHost,
+        port: smtpPort,
+        user: smtpUser,
+        password: smtpPassword,
+        from: smtpFrom,
+      },
+      notificationEmail,
     },
   };
 };

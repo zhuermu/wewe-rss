@@ -7,11 +7,13 @@ import configuration, { ConfigurationType } from './configuration';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ScheduleModule } from '@nestjs/schedule';
 import { FeedsModule } from './feeds/feeds.module';
+import { EmailModule } from './email/email.module';
 
 @Module({
   imports: [
     TrpcModule,
     FeedsModule,
+    EmailModule,
     ScheduleModule.forRoot(),
     ConfigModule.forRoot({
       isGlobal: true,
